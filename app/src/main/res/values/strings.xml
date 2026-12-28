@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TKey</string>
+    <string name="accessibility_service_description">Displays the Termux Extra Keys overlay bar directly on top of Gboard or any keyboard and injects extra keys and shortcuts into focused apps.</string>
+</resources>
