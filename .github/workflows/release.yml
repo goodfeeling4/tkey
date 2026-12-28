@@ -2,21 +2,8 @@ name: "Build & Release TKey"
 
 on:
   push:
-    branches:
-      - main
-      - master
     tags:
       - "v*"
-  pull_request:
-    branches:
-      - main
-      - master
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version without leading 'v' (e.g. 1.0.1)"
-        required: true
-        type: string
 
 permissions:
   contents: write
@@ -32,23 +19,11 @@ jobs:
       - name: Resolve version
         id: version
         run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
           PRERELEASE="false"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            RAW="${{ github.event.inputs.version }}"
-            VERSION="${RAW#v}"
-            TAG="v${VERSION}"
-            if [[ "$TAG" == *-* ]]; then
-              PRERELEASE="true"
-            fi
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-            VERSION="${TAG#v}"
-            if [[ "$TAG" == *-* ]]; then
-              PRERELEASE="true"
-            fi
-          else
-            VERSION="0.0.0-${GITHUB_SHA::7}"
-            TAG=""
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE="true"
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -115,7 +90,6 @@ jobs:
           path: dist/*.apk
 
       - name: Create GitHub Release
-        if: ${{ steps.version.outputs.tag != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
