@@ -8,7 +8,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.tkey.app"
+        applicationId = "com.tkey.overlay.temp"
         minSdk = 24
         targetSdk = 35
         versionCode = providers.environmentVariable("APP_VERSION_CODE")
