@@ -65,6 +65,22 @@
                     android:layout_marginTop="12dp"
                     android:text="Enable TKey in Accessibility Settings" />
 
+                <TextView
+                    android:id="@+id/batteryStatusText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:textColor="@color/tkey_text_secondary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/batteryOptBtn"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Allow Unrestricted Background" />
+
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

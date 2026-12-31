@@ -1,10 +1,20 @@
 package com.tkey.app.ui
 
+import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.tkey.app.R
@@ -18,10 +28,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: TKeyPrefs
     private lateinit var statusText: TextView
     private lateinit var rootStatusText: TextView
+    private lateinit var batteryStatusText: TextView
+    private lateinit var batteryOptBtn: MaterialButton
     private lateinit var presetBtn: MaterialButton
     private lateinit var injectionModeBtn: MaterialButton
 
     private val shellInjector = ShellKeyInjector()
+
+    private val requestNotificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        refreshLabels()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,12 +48,18 @@ class MainActivity : AppCompatActivity() {
 
         statusText = findViewById(R.id.statusText)
         rootStatusText = findViewById(R.id.rootStatusText)
+        batteryStatusText = findViewById(R.id.batteryStatusText)
+        batteryOptBtn = findViewById(R.id.batteryOptBtn)
         presetBtn = findViewById(R.id.presetBtn)
         injectionModeBtn = findViewById(R.id.injectionModeBtn)
 
         val openAccessibilityBtn = findViewById<MaterialButton>(R.id.openAccessibilityBtn)
         openAccessibilityBtn.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        batteryOptBtn.setOnClickListener {
+            requestAlwaysOnPermissions()
         }
 
         val overlaySwitch = findViewById<MaterialSwitch>(R.id.overlaySwitch)
@@ -86,15 +110,71 @@ class MainActivity : AppCompatActivity() {
         refreshLabels()
     }
 
-    private fun refreshLabels() {
-        val active = TKeyAccessibilityService.isRunning()
-        statusText.text = if (active) {
-            "Accessibility Overlay: Active"
-        } else {
-            "Accessibility Overlay: Not Enabled"
+    @SuppressLint("BatteryLife")
+    private fun requestAlwaysOnPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                },
+            )
+        } else {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                },
+            )
+        }
+    }
+
+    private fun refreshLabels() {
+        val active = isAccessibilityServiceBound()
+        val enabledInSettings = isAccessibilityEnabledInSettings()
+        statusText.text = when {
+            active -> "Accessibility Overlay: Active (Always-On)"
+            enabledInSettings -> "Accessibility Overlay: System paused (re-toggle in Accessibility Settings)"
+            else -> "Accessibility Overlay: Not Enabled"
+        }
+
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        val ignoringBattery = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        if (ignoringBattery) {
+            batteryStatusText.text = "Background Battery: Unrestricted (also enable Autostart in App Info on Xiaomi/MIUI)"
+            batteryOptBtn.text = "Open App Info (Autostart & Battery)"
+        } else {
+            batteryStatusText.text = "Background Battery: Restricted (allow Unrestricted so closing app won't kill TKey)"
+            batteryOptBtn.text = "Allow Unrestricted Background"
+        }
+
         presetBtn.text = prefs.preset.displayName
         injectionModeBtn.text = prefs.injectionMode.displayName
+    }
+
+    private fun isAccessibilityServiceBound(): Boolean {
+        val am = getSystemService(ACCESSIBILITY_SERVICE) as? AccessibilityManager ?: return false
+        val enabled = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+        return enabled.any {
+            it.resolveInfo?.serviceInfo?.packageName == packageName &&
+                it.resolveInfo?.serviceInfo?.name == TKeyAccessibilityService::class.java.name
+        }
+    }
+
+    private fun isAccessibilityEnabledInSettings(): Boolean {
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
+        val expected = "$packageName/${TKeyAccessibilityService::class.java.name}"
+        val shortExpected = "$packageName/.service.TKeyAccessibilityService"
+        return enabled.split(':').any { it.equals(expected, ignoreCase = true) || it.equals(shortExpected, ignoreCase = true) }
     }
 
     private fun checkRootAsync() {

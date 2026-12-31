@@ -57,6 +57,7 @@ class TKeyAccessibilityService : AccessibilityService() {
         ensureOverlayAttached()
         updateImeTracking()
         refreshFromPrefs()
+        TKeyKeepAliveService.start(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -89,6 +90,7 @@ class TKeyAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        TKeyKeepAliveService.stop(this)
         if (::prefs.isInitialized) {
             prefs.unregisterListener(prefsListener)
         }
@@ -124,7 +126,6 @@ class TKeyAccessibilityService : AccessibilityService() {
                     isInternalEdit = false
                 }
             },
-            onCyclePreset = { cyclePreset() },
             onCollapseChanged = { collapsed ->
                 val params = overlayParams ?: return@ExtraKeysOverlayView
                 params.width = if (collapsed) {

@@ -14,6 +14,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -26,8 +27,8 @@ import com.tkey.app.model.StickyState
 import kotlin.math.abs
 
 /**
- * Termux-style Extra Keys overlay view that renders rows of keys,
- * a compact side utility strip (drag, preset cycle, collapse), and a collapsed pill.
+ * Termux-style Extra Keys overlay view that renders horizontally slidable rows of keys,
+ * a compact side utility strip (drag, collapse), and a collapsed pill.
  */
 @SuppressLint("ViewConstructor")
 class ExtraKeysOverlayView(
@@ -35,7 +36,6 @@ class ExtraKeysOverlayView(
     private val onKeyTap: (ExtraKeySpec) -> Unit,
     private val onKeyLongPress: (ExtraKeySpec) -> Boolean,
     private val onKeyRepeat: (ExtraKeySpec) -> Unit,
-    private val onCyclePreset: () -> Unit,
     private val onCollapseChanged: (Boolean) -> Unit,
     private val onDragYDelta: (Int) -> Unit,
     private val onDragFinished: () -> Unit,
@@ -45,14 +45,15 @@ class ExtraKeysOverlayView(
     private val keyViews = mutableListOf<KeyButtonView>()
 
     private var rows: List<List<ExtraKeySpec>> = emptyList()
+    private var currentPreset: ExtraKeyPreset? = null
     private var modifierState: ModifierState = ModifierState()
     private var rowHeightDp: Int = 38
     private var hapticEnabled: Boolean = true
     private var isCollapsed: Boolean = false
 
     private val barContainer: LinearLayout
+    private val keysScrollView: HorizontalScrollView
     private val keysContainer: LinearLayout
-    private val presetBadge: TextView
     private val collapsedPill: TextView
 
     init {
@@ -77,22 +78,6 @@ class ExtraKeysOverlayView(
             setOnTouchListener(createDragTouchListener())
         }
 
-        presetBadge = TextView(context).apply {
-            text = "⇄"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(context, R.color.tkey_key_text))
-            background = roundedBg(ContextCompat.getColor(context, R.color.tkey_key_bg), dpF(5))
-            layoutParams = LinearLayout.LayoutParams(dp(22), 0, 1f).apply {
-                topMargin = dp(2)
-                bottomMargin = dp(2)
-            }
-            setOnClickListener {
-                performTapHaptic()
-                onCyclePreset()
-            }
-        }
-
         val collapseBtn = TextView(context).apply {
             text = "▾"
             textSize = 12f
@@ -106,16 +91,29 @@ class ExtraKeysOverlayView(
         }
 
         utilityStrip.addView(dragHandle)
-        utilityStrip.addView(presetBadge)
         utilityStrip.addView(collapseBtn)
 
         keysContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+        }
+
+        keysScrollView = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(14))
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            addView(keysContainer)
+            addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+                if ((right - left) != (oldRight - oldLeft) && (right - left) > 0) {
+                    updateKeyWidths()
+                }
+            }
         }
 
         barContainer.addView(utilityStrip, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
-        barContainer.addView(keysContainer)
+        barContainer.addView(keysScrollView)
 
         collapsedPill = TextView(context).apply {
             text = "TKey ▴"
@@ -143,11 +141,18 @@ class ExtraKeysOverlayView(
         rowHeightDp: Int,
         hapticEnabled: Boolean,
     ) {
+        val presetChanged = preset != currentPreset
+        val layoutChanged = newRows != this.rows || rowHeightDp != this.rowHeightDp
         this.rows = newRows
+        this.currentPreset = preset
         this.rowHeightDp = rowHeightDp
         this.hapticEnabled = hapticEnabled
-        presetBadge.contentDescription = preset.displayName
-        rebuildKeyGrid()
+        if (layoutChanged) {
+            rebuildKeyGrid()
+        }
+        if (presetChanged) {
+            keysScrollView.post { keysScrollView.scrollTo(0, 0) }
+        }
     }
 
     fun updateModifierState(state: ModifierState) {
@@ -168,12 +173,13 @@ class ExtraKeysOverlayView(
 
         val rowHeightPx = dp(rowHeightDp)
         val gapPx = dp(3)
+        val unitWidthPx = computeUnitKeyWidthPx(gapPx)
 
         rows.forEachIndexed { rowIndex, row ->
             val rowLayout = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
-                    LayoutParams.MATCH_PARENT,
+                    LayoutParams.WRAP_CONTENT,
                     rowHeightPx,
                 ).apply {
                     if (rowIndex > 0) topMargin = gapPx
@@ -182,7 +188,10 @@ class ExtraKeysOverlayView(
 
             row.forEachIndexed { colIndex, spec ->
                 val keyView = KeyButtonView(spec).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, spec.weight).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        (unitWidthPx * spec.weight).toInt().coerceAtLeast(1),
+                        LayoutParams.MATCH_PARENT,
+                    ).apply {
                         if (colIndex > 0) leftMargin = gapPx
                     }
                     refreshModifierVisual(modifierState)
@@ -192,6 +201,34 @@ class ExtraKeysOverlayView(
             }
 
             keysContainer.addView(rowLayout)
+        }
+    }
+
+    private fun updateKeyWidths() {
+        if (keyViews.isEmpty()) return
+        val unitWidthPx = computeUnitKeyWidthPx(dp(3))
+        keyViews.forEach { keyView ->
+            val lp = keyView.layoutParams as? LinearLayout.LayoutParams ?: return@forEach
+            val targetWidth = (unitWidthPx * keyView.spec.weight).toInt().coerceAtLeast(1)
+            if (lp.width != targetWidth) {
+                lp.width = targetWidth
+                keyView.layoutParams = lp
+            }
+        }
+    }
+
+    private fun computeUnitKeyWidthPx(gapPx: Int): Int {
+        val viewportWidth = keysScrollView.width.takeIf { it > 0 }
+            ?: (resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(200))
+        val maxRowWeight = rows.maxOfOrNull { row ->
+            row.sumOf { it.weight.toDouble() }.toFloat()
+        } ?: VISIBLE_COLUMNS_TARGET
+        return if (maxRowWeight <= VISIBLE_COLUMNS_TARGET) {
+            val totalGaps = ((maxRowWeight - 1f).coerceAtLeast(0f) * gapPx).toInt()
+            ((viewportWidth - totalGaps) / maxRowWeight.coerceAtLeast(1f)).toInt().coerceAtLeast(dp(42))
+        } else {
+            val totalGaps = (VISIBLE_COLUMNS_TARGET * gapPx).toInt()
+            ((viewportWidth - totalGaps) / VISIBLE_COLUMNS_TARGET).toInt().coerceAtLeast(dp(42))
         }
     }
 
@@ -235,7 +272,7 @@ class ExtraKeysOverlayView(
     }
 
     private inner class KeyButtonView(
-        private val spec: ExtraKeySpec,
+        val spec: ExtraKeySpec,
     ) : FrameLayout(context) {
 
         private val mainLabel: TextView
@@ -249,11 +286,13 @@ class ExtraKeysOverlayView(
             if (spec.repeatable) {
                 isRepeating = true
                 longPressFired = true
+                parent?.requestDisallowInterceptTouchEvent(true)
                 performTapHaptic()
                 onKeyRepeat(spec)
                 scheduleRepeat()
             } else if (onKeyLongPress(spec)) {
                 longPressFired = true
+                parent?.requestDisallowInterceptTouchEvent(true)
                 performTapHaptic()
             }
         }
@@ -322,11 +361,13 @@ class ExtraKeysOverlayView(
                     isPressedState = true
                     longPressFired = false
                     isRepeating = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
                     refreshModifierVisual(modifierState)
                     handler.postDelayed(longPressRunnable, LONG_PRESS_DELAY_MS)
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
                     cancelTimers()
                     isPressedState = false
                     refreshModifierVisual(modifierState)
@@ -337,6 +378,7 @@ class ExtraKeysOverlayView(
                     return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
                     cancelTimers()
                     isPressedState = false
                     refreshModifierVisual(modifierState)
@@ -373,5 +415,6 @@ class ExtraKeysOverlayView(
     companion object {
         private const val LONG_PRESS_DELAY_MS = 380L
         private const val REPEAT_INTERVAL_MS = 55L
+        private const val VISIBLE_COLUMNS_TARGET = 7.25f
     }
 }
